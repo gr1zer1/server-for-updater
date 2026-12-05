@@ -12,7 +12,7 @@ BASE_DIR = Path(__file__).resolve().parent
 APP_PATH = BASE_DIR / "updates" / "app.exe"
 SCREEN_FADE_PATH = BASE_DIR / "updates" / "screen_fade.exe"
 
-VERSION: int = 7
+VERSION: int = 8
 MINUTES: int = 0
 
 ALLOWED_ORIGINS = [
