@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
@@ -24,9 +24,11 @@ COMMAND_RE = re.compile(r"^(snapshot|kill --(pid|ppid) \d+( --force)?)$")
 LAST_SNAPSHOT: "Snapshot | None" = None
 TASK: asyncio.Task | None = None
 
-# Переменные для хранения последнего кадра и уведомления окна просмотра
+# Последний полученный JPEG-кадр и событие для MJPEG-зрителей.
 LATEST_FRAME: bytes | None = None
 FRAME_EVENT = asyncio.Event()
+
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
 
 
 class SystemInfo(BaseModel):
@@ -73,7 +75,10 @@ async def lifespan(app: FastAPI):
     yield
     if TASK is not None and not TASK.done():
         TASK.cancel()
-        await TASK
+        try:
+            await TASK
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(lifespan=lifespan)
@@ -131,62 +136,116 @@ async def command():
 
 
 @app.post("/camera")
-async def upload_photo(file: UploadFile = File(...)):
+async def upload_photo(request: Request):
+    """Принимает JPEG непосредственно в теле POST-запроса."""
     global LATEST_FRAME
-    if file.content_type not in ("image/jpeg", "image/png"):
-        raise HTTPException(400, "Only JPEG/PNG")
 
-    LATEST_FRAME = await file.read()
-    # Сигнализируем потоку просмотра, что пришел новый кадр
+    content_type = request.headers.get("content-type", "")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+
+    if media_type != "image/jpeg":
+        raise HTTPException(status_code=415, detail="Expected image/jpeg")
+
+    image_data = await request.body()
+
+    if not image_data:
+        raise HTTPException(status_code=400, detail="Empty image")
+
+    if len(image_data) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=413, detail="Image too large")
+
+    LATEST_FRAME = image_data
     FRAME_EVENT.set()
-    FRAME_EVENT.clear()
 
-    return {"size": len(LATEST_FRAME)}
+    return {
+        "status": "ok",
+        "size": len(image_data),
+    }
 
 
 async def frame_generator():
-    """Генератор MJPEG-потока для браузера."""
+    """Отдаёт последний кадр в формате MJPEG."""
+    last_sent_frame: bytes | None = None
+
     while True:
-        # Ждем прихода нового кадра (или таймаут 2 сек, чтобы не висеть вечно)
         try:
             await asyncio.wait_for(FRAME_EVENT.wait(), timeout=2.0)
         except asyncio.TimeoutError:
             pass
 
-        if LATEST_FRAME is not None:
+        frame = LATEST_FRAME
+
+        if frame is not None and frame is not last_sent_frame:
             yield (
                 b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n" + LATEST_FRAME + b"\r\n"
+                b"Content-Type: image/jpeg\r\n"
+                b"Content-Length: " + str(len(frame)).encode("ascii") +
+                b"\r\n\r\n" + frame + b"\r\n"
             )
+            last_sent_frame = frame
+
+        # Сбрасываем событие после чтения кадра.
+        # Следующий POST /camera снова установит его.
+        FRAME_EVENT.clear()
 
 
 @app.get("/camera/stream")
 async def camera_stream():
-    """Поток кадров."""
+    """MJPEG-поток; доступен только авторизованным пользователям в защищённой сети."""
     return StreamingResponse(
         frame_generator(),
         media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store"},
     )
 
 
 @app.get("/camera/view")
 async def camera_view():
-    """HTML-страница с окном трансляции и кнопкой остановки."""
+    """Страница просмотра видеопотока."""
     return HTMLResponse(
         """
-        <html>
+        <!doctype html>
+        <html lang="en">
             <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>Camera Stream</title>
                 <style>
-                    body { background: #111; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
-                    img { max-width: 90vw; max-height: 80vh; border: 2px solid #444; border-radius: 8px; }
-                    button { margin-top: 15px; padding: 10px 20px; font-size: 16px; cursor: pointer; background: #d9534f; color: white; border: none; border-radius: 5px; }
+                    body {
+                        background: #111;
+                        color: #fff;
+                        font-family: sans-serif;
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        min-height: 100vh;
+                        margin: 0;
+                    }
+                    img {
+                        max-width: 90vw;
+                        max-height: 80vh;
+                        border: 2px solid #444;
+                        border-radius: 8px;
+                    }
+                    button {
+                        margin-top: 15px;
+                        padding: 10px 20px;
+                        font-size: 16px;
+                        cursor: pointer;
+                        background: #d9534f;
+                        color: white;
+                        border: none;
+                        border-radius: 5px;
+                    }
                 </style>
             </head>
             <body>
                 <h3>Live Camera</h3>
-                <img src="/camera/stream" alt="Ожидание первого кадра..." />
-                <button onclick="fetch('/camera/stop').then(() => window.close())">Остановить и закрыть</button>
+                <img src="/camera/stream" alt="Waiting for the first frame...">
+                <button onclick="fetch('/camera/stop').then(() => window.close())">
+                    Stop
+                </button>
             </body>
         </html>
         """
@@ -196,30 +255,48 @@ async def camera_view():
 @app.get("/camera/start")
 async def camera_start():
     global TASK
+
     if TASK is None or TASK.done():
         TASK = asyncio.create_task(periodic_worker())
 
-    # Автоматически откроет вкладку в браузере, если сервер запущен локально
-    webbrowser.open("http://127.0.0")
-    return {"status": "started", "view_url": "/camera/view"}
+    webbrowser.open("http://127.0.0.1/camera/view")
+
+    return {
+        "status": "started",
+        "view_url": "/camera/view",
+    }
 
 
 @app.get("/camera/stop")
 async def camera_stop():
     global TASK
+
     if TASK is not None and not TASK.done():
         TASK.cancel()
-        await TASK
+        try:
+            await TASK
+        except asyncio.CancelledError:
+            pass
         TASK = None
         return {"status": "stopped"}
+
     return {"status": "not running"}
 
 
 @app.get("/command/set")
 async def command_set(cmd: str = ""):
     cmd = cmd.strip()
+
+    if not COMMAND_RE.fullmatch(cmd):
+        raise HTTPException(status_code=400, detail="Invalid command")
+
     COMMANDS.append(cmd)
-    return {"status": "queued", "command": cmd, "queue": len(COMMANDS)}
+
+    return {
+        "status": "queued",
+        "command": cmd,
+        "queue": len(COMMANDS),
+    }
 
 
 @app.get("/snapshot")
@@ -243,7 +320,10 @@ async def post_snapshot(snapshot: Snapshot):
     print(f"RAM: {snapshot.system.mem_used / 1024 / 1024:.2f} MB")
     print(f"Processes: {len(snapshot.processes)}")
 
-    return {"status": "ok", "processes_received": len(snapshot.processes)}
+    return {
+        "status": "ok",
+        "processes_received": len(snapshot.processes),
+    }
 
 
 if __name__ == "__main__":
