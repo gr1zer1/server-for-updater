@@ -242,7 +242,7 @@ async def camera_view():
             </head>
             <body>
                 <h3>Live Camera</h3>
-                <img src="/camera/stream" alt="Waiting for the first frame...">
+                <img src="https://server-for-updater.onrender.com/camera/stream" alt="Waiting for the first frame...">
                 <button onclick="fetch('/camera/stop').then(() => window.close())">
                     Stop
                 </button>
