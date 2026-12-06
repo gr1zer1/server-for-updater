@@ -132,38 +132,23 @@ async def command():
 # ==========================================
 # CAMERA
 # ==========================================
-
 @app.post("/camera")
 async def upload_photo(request: Request):
-    """
-    Принимает JPEG-фотографию от Rust-клиента.
-    Сохраняет последнюю фотографию в оперативной памяти.
-    """
-
     global LATEST_FRAME
 
     content_type = request.headers.get("content-type", "")
     media_type = content_type.split(";", 1)[0].strip().lower()
 
     if media_type != "image/jpeg":
-        raise HTTPException(
-            status_code=415,
-            detail="Expected image/jpeg"
-        )
+        raise HTTPException(status_code=415, detail="Expected image/jpeg")
 
     image_data = await request.body()
 
     if not image_data:
-        raise HTTPException(
-            status_code=400,
-            detail="Empty image"
-        )
+        raise HTTPException(status_code=400, detail="Empty image")
 
     if len(image_data) > MAX_IMAGE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="Image too large"
-        )
+        raise HTTPException(status_code=413, detail="Image too large")
 
     LATEST_FRAME = image_data
 
@@ -175,51 +160,24 @@ async def upload_photo(request: Request):
 
 @app.get("/camera/get")
 async def get_photo():
-    """
-    Возвращает последнюю полученную фотографию.
-    Response Content-Type: image/jpeg
-    """
-
     if LATEST_FRAME is None:
-        raise HTTPException(
-            status_code=404,
-            detail="No photo available"
-        )
+        raise HTTPException(status_code=404, detail="No photo available")
 
     return Response(
         content=LATEST_FRAME,
         media_type="image/jpeg",
-        headers={
-            "Cache-Control": "no-store",
-            "Content-Disposition": "inline; filename=camera.jpg"
-        }
+        headers={"Cache-Control": "no-store"}
     )
 
-@app.get("camera/make")
+
+@app.get("/camera/make")
 async def make_photo():
-    COMMANDS.append("send_camera")
-
-
-# ==========================================
-# COMMANDS
-# ==========================================
-
-@app.get("/command/set")
-async def command_set(cmd: str = ""):
-    cmd = cmd.strip()
-
-    if not COMMAND_RE.fullmatch(cmd):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid command"
-        )
-
-    COMMANDS.append(cmd)
+    if "send_camera" not in COMMANDS:
+        COMMANDS.append("send_camera")
 
     return {
         "status": "queued",
-        "command": cmd,
-        "queue": len(COMMANDS)
+        "command": "send_camera"
     }
 
 
