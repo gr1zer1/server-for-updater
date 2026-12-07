@@ -189,11 +189,7 @@ async def make_photo():
 async def command_set(cmd: str = ""):
     cmd = cmd.strip()
 
-    if not COMMAND_RE.fullmatch(cmd):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid command"
-        )
+
 
     COMMANDS.append(cmd)
 
