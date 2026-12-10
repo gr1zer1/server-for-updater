@@ -155,6 +155,11 @@ async def camera_get(request: Request):
 
     return {"size": len(data)}
 
+
+@app.get("/photo.jpg")
+async def photo():
+    return FileResponse("photo.jpg", headers={"Cache-Control": "no-store"})
+
 # ==========================================
 # COMMANDS
 # ==========================================
