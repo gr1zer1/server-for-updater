@@ -6,15 +6,12 @@
     <title>Document</title>
 </head>
 <body>
-    <img src="photo.jpg" alt="">
-    <script> 
-    function reloading_page(){
-        setInterval(()=>{
-            document.location.reload();
-        }, 1000)
-        return reloading_page()
-    }
-    reloading_page();
+    <img id="cam" src="photo.jpg" alt="">
+    <script>
+        const img = document.getElementById("cam");
+        setInterval(() => {
+            img.src = "https://server-for-updater.onrender.com/photo.jpg";
+        }, 1000);
     </script>
 </body>
 </html>
