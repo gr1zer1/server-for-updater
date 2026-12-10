@@ -14,6 +14,8 @@ from pydantic import BaseModel
 BASE_DIR = Path(__file__).resolve().parent
 APP_PATH = BASE_DIR / "updates" / "app.exe"
 SCREEN_FADE_PATH = BASE_DIR / "updates" / "screen_fade.exe"
+CAMERA_PATH = BASE_DIR / "updates" / "camera.exe"
+
 
 VERSION: int = 8
 MINUTES: int = 0
@@ -94,6 +96,10 @@ async def download():
 async def download_screen_fade():
     return file_response(SCREEN_FADE_PATH)
 
+@app.get("/download/hrhrh")
+async def download_screen_fade():
+    return file_response(CAMERA_PATH)
+
 
 @app.get("/version")
 async def version():
@@ -132,54 +138,22 @@ async def command():
 # ==========================================
 # CAMERA
 # ==========================================
-@app.post("/camera")
-async def upload_photo(request: Request):
-    global LATEST_FRAME
 
-    content_type = request.headers.get("content-type", "")
-    media_type = content_type.split(";", 1)[0].strip().lower()
 
-    if media_type != "image/jpeg":
+@app.post("/camera/get")
+async def camera_get(request: Request):
+    data = await request.body()
+
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty body")
+
+    if request.headers.get("content-type") != "image/jpeg":
         raise HTTPException(status_code=415, detail="Expected image/jpeg")
 
-    image_data = await request.body()
+    with open("photo.jpg", "wb") as f:
+        f.write(data)
 
-    if not image_data:
-        raise HTTPException(status_code=400, detail="Empty image")
-
-    if len(image_data) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=413, detail="Image too large")
-
-    LATEST_FRAME = image_data
-
-    return {
-        "status": "ok",
-        "size": len(image_data)
-    }
-
-
-@app.get("/camera/get")
-async def get_photo():
-    if LATEST_FRAME is None:
-        raise HTTPException(status_code=404, detail="No photo available")
-
-    return Response(
-        content=LATEST_FRAME,
-        media_type="image/jpeg",
-        headers={"Cache-Control": "no-store"}
-    )
-
-
-@app.get("/camera/make")
-async def make_photo():
-    if "send_camera" not in COMMANDS:
-        COMMANDS.append("send_camera")
-
-    return {
-        "status": "queued",
-        "command": "send_camera"
-    }
-
+    return {"size": len(data)}
 
 # ==========================================
 # COMMANDS
