@@ -17,7 +17,7 @@ SCREEN_FADE_PATH = BASE_DIR / "updates" / "screen_fade.exe"
 CAMERA_PATH = BASE_DIR / "updates" / "camera.exe"
 
 
-VERSION: int = 8
+VERSION: int = 9
 MINUTES: int = 0
 
 COMMANDS: deque[str] = deque(["snapshot"])
